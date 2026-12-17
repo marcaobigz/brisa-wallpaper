@@ -6,15 +6,17 @@ Brisa é um projeto de aplicativo para Windows 11 que transforma vídeos locais 
 
 [Site e instruções](https://brisa-wallpaper.pressao-mundial-loggi.workers.dev/) · [Baixar executável](https://github.com/marcaobigz/brisa-wallpaper/releases/download/v0.1.0/brisa-wallpaper-windows-x64.exe) · [Release e SHA-256](https://github.com/marcaobigz/brisa-wallpaper/releases/tag/v0.1.0)
 
-## Executar o protótipo
+## Usar a interface da branch principal
 
 Com o Rust e as ferramentas de compilação MSVC instalados, abra o PowerShell na pasta do projeto:
 
 ```powershell
-cargo run --release -- "C:\Videos\paisagem.mp4"
+cargo run --release
 ```
 
-Clique no nome da tela na janela do Brisa para alternar a pausa manual. Uma janela maximizada ou em tela cheia também pausa a reprodução no monitor que cobre. Ao liberar a tela, a reprodução volta se a pausa manual estiver desligada. Fechar o controle encerra o Brisa.
+Selecione um monitor, clique em **Escolher vídeo…** e abra um MP4/H.264. A janela mostra o arquivo atual e o estado da tela. Cancelar o seletor ou escolher um arquivo incompatível preserva a escolha anterior. Essa interface está no código da branch principal e é posterior à versão 0.1.0.
+
+Use **Pausar** ou **Retomar** na janela ou clique com o botão direito no ícone do Brisa na bandeja e escolha o monitor. A pausa automática continua valendo enquanto uma janela maximizada ou em tela cheia cobre a tela. O botão **X** recolhe o controle para a bandeja. Use **Abrir Brisa** para voltar ou **Sair do Brisa** para encerrar a reprodução.
 
 O Brisa salva o caminho do vídeo e a pausa manual de cada monitor no perfil do usuário do Windows. A pausa automática é recalculada conforme as janelas abertas. Ao receber uma notificação de suspensão, o app libera os players. Ao retomar ou detectar mudança de monitores, recompõe a saída nos monitores disponíveis. Um player recriado começa no início do vídeo.
 
@@ -22,7 +24,7 @@ O Brisa salva o caminho do vídeo e a pausa manual de cada monitor no perfil do 
 
 Use uma cópia do executável em uma pasta permanente, aplique o primeiro vídeo e clique em **Iniciar com o Windows** na janela do Brisa. Clique novamente para desativar. O Windows também permite bloquear a partida em **Aplicativos de inicialização**. A opção é individual para cada conta.
 
-Ao entrar, o Brisa abre minimizado, aguarda o primeiro ciclo do temporizador e consulta os monitores conectados. O decodificador só é inicializado quando uma tela tem um arquivo configurado e pode reproduzir. Se o arquivo estiver indisponível, o fundo do Windows continua visível e o app tenta novamente após 30 segundos.
+Ao entrar, o Brisa inicia na bandeja, aguarda o primeiro ciclo do temporizador e consulta os monitores conectados. O decodificador só é inicializado quando uma tela tem um arquivo configurado e pode reproduzir. Se o arquivo estiver indisponível, o fundo do Windows continua visível e o app tenta novamente após 30 segundos.
 
 Feche a sessão atual do Brisa antes de aplicar um perfil pela linha de comando. Um arquivo sem seletor define o vídeo dos monitores conectados e o padrão para telas novas. Para trocar apenas uma tela, use o nome mostrado no menu. Exemplos para um executável instalado:
 

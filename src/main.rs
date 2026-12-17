@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod displays;
+mod interface;
 mod media;
 mod session;
 mod settings;
@@ -162,6 +163,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         if exists {
             if startup {
                 return Ok(());
+            }
+            if path.is_none() {
+                if let Ok(hwnd) = unsafe { FindWindowW(w!("BrisaWallpaperWindow"), None) } {
+                    unsafe {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                        let _ = SetForegroundWindow(hwnd);
+                    }
+                    return Ok(());
+                }
             }
             return Err("Feche o Brisa em execução antes de abrir outro perfil.".into());
         }

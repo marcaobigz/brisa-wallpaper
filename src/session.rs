@@ -7,6 +7,14 @@ use std::{
 };
 use windows::{Win32::Graphics::Gdi::ScreenToClient, core::HSTRING};
 
+use crate::interface as ui;
+const CLOSE: u32 = WM_APP + 7;
+const TRAY_EVENT: u32 = WM_APP + 8;
+const READD: u32 = WM_APP + 9;
+fn taskbar_created() -> u32 {
+    static MSG: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
 const AUTOSTART: usize = 0x7000;
 const REFRESH: u32 = WM_APP + 3;
 const SUSPEND: u32 = WM_APP + 4;
@@ -20,10 +28,9 @@ pub unsafe extern "system" fn control_proc(
 ) -> LRESULT {
     unsafe {
         let signal = match msg {
-            WM_CLOSE => {
-                PostQuitMessage(0);
-                return LRESULT(0);
-            }
+            WM_CLOSE => CLOSE,
+            ui::TRAY => TRAY_EVENT,
+            m if m != 0 && m == taskbar_created() => READD,
             WM_DISPLAYCHANGE => REFRESH,
             WM_POWERBROADCAST if wp.0 == 4 => SUSPEND,
             WM_POWERBROADCAST if matches!(wp.0, 6 | 7 | 18) => REFRESH,
@@ -128,6 +135,9 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
         let class = w!("BrisaWallpaperWindow");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(control_proc),
+            hbrBackground: windows::Win32::Graphics::Gdi::GetSysColorBrush(
+                windows::Win32::Graphics::Gdi::COLOR_BTNFACE,
+            ),
             hInstance: module.into(),
             lpszClassName: class,
             ..Default::default()
@@ -139,27 +149,34 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
         let control = Window(CreateWindowExW(
             Default::default(),
             class,
-            w!("Brisa — clique na tela para pausar ou retomar"),
+            w!("Brisa Wallpaper"),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             520,
-            100,
+            220,
             None,
             Some(menu),
             Some(module.into()),
             None,
         )?);
+        let panel = ui::Panel::new(control.0)?;
+        let mut tray = ui::Tray::new(control.0)?;
         let mut known = Vec::<Display>::new();
         let _ = ShowWindow(
             control.0,
-            if startup { SW_SHOWMINNOACTIVE } else { SW_SHOW },
+            if startup && tray.active {
+                SW_HIDE
+            } else {
+                SW_SHOW
+            },
         );
         let mut profiles = HashMap::<String, (Option<PathBuf>, bool)>::new();
         let mut retry = HashMap::<String, Instant>::new();
         let mut renderers = HashMap::<String, Renderer>::new();
         let mut serial = 0;
         let mut suspended = false;
+        let mut last_status = None;
         let mut dirty = true;
         let mut startup_wait = startup;
         if SetTimer(Some(control.0), 1, 1000, None) == 0 {
@@ -176,7 +193,7 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             RemoveMenu(menu, 0, MF_BYPOSITION)?;
                         }
                         let fallback = settings::wallpaper("")?;
-                        for (i, d) in current.iter().enumerate() {
+                        for d in &current {
                             if !profiles.contains_key(&d.id) {
                                 profiles.insert(
                                     d.id.clone(),
@@ -186,12 +203,6 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                                     ),
                                 );
                             }
-                            AppendMenuW(
-                                menu,
-                                MF_STRING,
-                                i + 1,
-                                &HSTRING::from(d.name.trim_start_matches(r"\\.\")),
-                            )?;
                         }
                         AppendMenuW(menu, MF_STRING, AUTOSTART, w!("Iniciar com o Windows"))?;
                         CheckMenuItem(
@@ -203,19 +214,26 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                                 MF_UNCHECKED.0
                             },
                         );
+                        AppendMenuW(menu, MF_STRING, ui::EXIT, w!("Sair"))?;
+                        let selected = panel
+                            .selected()
+                            .and_then(|i| known.get(i))
+                            .and_then(|old| current.iter().position(|d| d.id == old.id))
+                            .unwrap_or(0);
+                        panel.populate(&current, selected);
+                        panel.show(current.get(selected).and_then(|d| profiles.get(&d.id)));
                         known = current;
                         dirty = false;
                         DrawMenuBar(control.0)?;
                     }
                     let windows = displays::covering_windows();
-                    for (i, d) in known.iter().enumerate() {
+                    for d in &known {
                         let (path, manual) = &profiles[&d.id];
                         let paused = *manual
                             || windows.iter().any(|&(r, max)| {
                                 displays::covers(r, d.rect) || max && displays::covers(r, d.work)
                             });
-                        let flags = if paused { MF_CHECKED } else { MF_UNCHECKED };
-                        CheckMenuItem(menu, (i + 1) as u32, flags.0);
+
                         if renderers
                             .get(&d.id)
                             .is_some_and(|v| !IsWindow(Some(v.surface.0)).as_bool())
@@ -254,6 +272,26 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             }
                         }
                     }
+                    let status = panel.selected().and_then(|i| known.get(i)).map_or("", |d| {
+                        let (path, manual) = &profiles[&d.id];
+                        if path.is_none() {
+                            ""
+                        } else if *manual {
+                            "Pausado manualmente"
+                        } else if windows.iter().any(|&(r, max)| {
+                            displays::covers(r, d.rect) || max && displays::covers(r, d.work)
+                        }) {
+                            "Pausado enquanto outra janela cobre este monitor"
+                        } else if renderers.contains_key(&d.id) {
+                            "Reproduzindo"
+                        } else {
+                            "Aguardando reprodução"
+                        }
+                    });
+                    if last_status != Some(status) {
+                        panel.status(status);
+                        last_status = Some(status);
+                    }
                 }
             }
             // Dispatch ordinary window traffic without re-enumerating monitors.
@@ -280,8 +318,93 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             renderers.clear();
                             break;
                         }
+                        CLOSE => {
+                            if tray.active {
+                                let _ = ShowWindow(control.0, SW_HIDE);
+                            } else {
+                                return Ok(());
+                            }
+                            continue;
+                        }
+                        READD => {
+                            tray.register();
+                            if !tray.active {
+                                let _ = ShowWindow(control.0, SW_SHOW);
+                            }
+                            continue;
+                        }
+                        TRAY_EVENT => {
+                            let event = (msg.lParam.0 as u32) & 0xffff;
+                            let command = match event {
+                                WM_CONTEXTMENU | WM_RBUTTONUP => {
+                                    let mut point = POINT {
+                                        x: msg.wParam.0 as i16 as i32,
+                                        y: (msg.wParam.0 >> 16) as i16 as i32,
+                                    };
+                                    if event == WM_RBUTTONUP || point.x == -1 && point.y == -1 {
+                                        let _ = GetCursorPos(&mut point);
+                                    }
+                                    ui::popup(control.0, point, &known, &profiles)?
+                                }
+                                1024 | 1025 | WM_LBUTTONDBLCLK => ui::OPEN,
+                                _ => 0,
+                            };
+                            if command != 0 {
+                                PostMessageW(Some(control.0), TOGGLE, WPARAM(command), LPARAM(0))?;
+                            }
+                            continue;
+                        }
                         TOGGLE => {
-                            if msg.wParam.0 == AUTOSTART {
+                            let mut command = msg.wParam.0 & 0xffff;
+                            let selected = panel.selected().and_then(|i| known.get(i));
+                            match command {
+                                ui::OPEN => {
+                                    let _ = ShowWindow(control.0, SW_RESTORE);
+                                    let _ = SetForegroundWindow(control.0);
+                                    continue;
+                                }
+                                ui::EXIT => return Ok(()),
+                                ui::SELECT => {
+                                    panel.show(selected.and_then(|d| profiles.get(&d.id)));
+                                    continue;
+                                }
+                                ui::PAUSE => {
+                                    let Some(index) = panel.selected() else {
+                                        continue;
+                                    };
+                                    command = index + 1;
+                                }
+                                ui::PICK => {
+                                    if let Some(d) = selected {
+                                        let result = (|| -> Result<(), Box<dyn Error>> {
+                                            let Some(path) = ui::pick_file(control.0)? else {
+                                                return Ok(());
+                                            };
+                                            if runtime.is_none() {
+                                                runtime = Some(MediaRuntime::start()?);
+                                            }
+                                            let (_file, name) = validated(&path)?;
+                                            settings::save_wallpaper(&d.id, &name)?;
+                                            profiles.get_mut(&d.id).unwrap().0 = Some(path);
+                                            retry.remove(&d.id);
+                                            renderers.remove(&d.id);
+                                            panel.show(profiles.get(&d.id));
+                                            Ok(())
+                                        })();
+                                        if let Err(e) = result {
+                                            let _ = MessageBoxW(
+                                                Some(control.0),
+                                                &HSTRING::from(e.to_string()),
+                                                w!("Não foi possível aplicar o vídeo"),
+                                                MB_OK | MB_ICONERROR,
+                                            );
+                                        }
+                                    }
+                                    break;
+                                }
+                                _ => {}
+                            }
+                            if command == AUTOSTART {
                                 let enable = !settings::registered()?;
                                 if let Err(e) = settings::set_startup(enable) {
                                     let _ = MessageBoxW(
@@ -302,11 +425,11 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                                 );
                                 break;
                             }
-                            if let Some(d) = msg.wParam.0.checked_sub(1).and_then(|i| known.get(i))
-                            {
+                            if let Some(d) = command.checked_sub(1).and_then(|i| known.get(i)) {
                                 let pref = profiles.get_mut(&d.id).unwrap();
                                 settings::save_pause(&d.id, !pref.1)?;
                                 pref.1 = !pref.1;
+                                panel.show(selected.and_then(|d| profiles.get(&d.id)));
                             }
                             break;
                         }
@@ -324,6 +447,9 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                         }
                         _ => {}
                     }
+                }
+                if IsDialogMessageW(control.0, &msg).as_bool() {
+                    continue;
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
