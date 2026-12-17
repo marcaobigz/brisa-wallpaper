@@ -1,8 +1,13 @@
 use super::*;
 use crate::displays::{self, Display};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use windows::{Win32::Graphics::Gdi::ScreenToClient, core::HSTRING};
 
+const AUTOSTART: usize = 0x7000;
 const REFRESH: u32 = WM_APP + 3;
 const SUSPEND: u32 = WM_APP + 4;
 const TOGGLE: u32 = WM_APP + 5;
@@ -33,6 +38,7 @@ pub unsafe extern "system" fn control_proc(
 struct Renderer {
     player: IMFPMediaPlayer,
     surface: Window,
+    _media: std::fs::File,
     serial: usize,
     paused: bool,
 }
@@ -45,13 +51,14 @@ impl Drop for Renderer {
 }
 impl Renderer {
     unsafe fn new(
-        path: &HSTRING,
+        path: &std::path::Path,
         control: HWND,
         host: HWND,
         display: &Display,
         serial: usize,
     ) -> Result<Self, Box<dyn Error>> {
         unsafe {
+            let (file, name) = validated(path)?;
             let r = display.rect;
             let mut origin = POINT {
                 x: r.left,
@@ -79,7 +86,7 @@ impl Renderer {
             .into();
             let mut player = None;
             MFPCreateMediaPlayer(
-                path,
+                &name,
                 false,
                 MFP_CREATION_OPTIONS(0),
                 &callback,
@@ -89,6 +96,7 @@ impl Renderer {
             let renderer = Self {
                 player: player.ok_or("Falha ao criar player")?,
                 surface,
+                _media: file,
                 serial,
                 paused: true,
             };
@@ -111,7 +119,7 @@ impl Renderer {
     }
 }
 
-pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
+pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<dyn Error>> {
     unsafe {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
             windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -132,7 +140,7 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
             Default::default(),
             class,
             w!("Brisa — clique na tela para pausar ou retomar"),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             520,
@@ -143,16 +151,22 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
             None,
         )?);
         let mut known = Vec::<Display>::new();
-        let mut manual = HashSet::new();
+        let _ = ShowWindow(
+            control.0,
+            if startup { SW_SHOWMINNOACTIVE } else { SW_SHOW },
+        );
+        let mut profiles = HashMap::<String, (Option<PathBuf>, bool)>::new();
+        let mut retry = HashMap::<String, Instant>::new();
         let mut renderers = HashMap::<String, Renderer>::new();
         let mut serial = 0;
         let mut suspended = false;
         let mut dirty = true;
+        let mut startup_wait = startup;
         if SetTimer(Some(control.0), 1, 1000, None) == 0 {
             return Err(windows::core::Error::from_thread().into());
         }
         loop {
-            if !suspended {
+            if !suspended && !startup_wait {
                 if let Ok(current) = displays::connected() {
                     if dirty || known != current {
                         renderers.retain(|id, _| {
@@ -161,7 +175,17 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
                         while GetMenuItemCount(Some(menu)) > 0 {
                             RemoveMenu(menu, 0, MF_BYPOSITION)?;
                         }
+                        let fallback = settings::wallpaper("")?;
                         for (i, d) in current.iter().enumerate() {
+                            if !profiles.contains_key(&d.id) {
+                                profiles.insert(
+                                    d.id.clone(),
+                                    (
+                                        settings::wallpaper(&d.id)?.or_else(|| fallback.clone()),
+                                        settings::paused(&d.id)?,
+                                    ),
+                                );
+                            }
                             AppendMenuW(
                                 menu,
                                 MF_STRING,
@@ -169,13 +193,24 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
                                 &HSTRING::from(d.name.trim_start_matches(r"\\.\")),
                             )?;
                         }
+                        AppendMenuW(menu, MF_STRING, AUTOSTART, w!("Iniciar com o Windows"))?;
+                        CheckMenuItem(
+                            menu,
+                            AUTOSTART as u32,
+                            if settings::registered()? {
+                                MF_CHECKED.0
+                            } else {
+                                MF_UNCHECKED.0
+                            },
+                        );
                         known = current;
                         dirty = false;
                         DrawMenuBar(control.0)?;
                     }
                     let windows = displays::covering_windows();
                     for (i, d) in known.iter().enumerate() {
-                        let paused = manual.contains(&d.id)
+                        let (path, manual) = &profiles[&d.id];
+                        let paused = *manual
                             || windows.iter().any(|&(r, max)| {
                                 displays::covers(r, d.rect) || max && displays::covers(r, d.work)
                             });
@@ -188,6 +223,13 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
                             renderers.remove(&d.id);
                         }
                         if !renderers.contains_key(&d.id) {
+                            let Some(path) = path else { continue };
+                            if paused || retry.get(&d.id).is_some_and(|t| Instant::now() < *t) {
+                                continue;
+                            }
+                            if runtime.is_none() {
+                                runtime = Some(MediaRuntime::start()?);
+                            }
                             serial += 1;
                             match desktop_host()
                                 .and_then(|host| Renderer::new(path, control.0, host, d, serial))
@@ -196,6 +238,10 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
                                     renderers.insert(d.id.clone(), v);
                                 }
                                 Err(e) => {
+                                    retry.insert(
+                                        d.id.clone(),
+                                        Instant::now() + Duration::from_secs(30),
+                                    );
                                     eprintln!("{}: {e}", d.name);
                                     continue;
                                 }
@@ -220,7 +266,10 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
                 }
                 if msg.hwnd == control.0 {
                     match msg.message {
-                        WM_TIMER => break,
+                        WM_TIMER => {
+                            startup_wait = false;
+                            break;
+                        }
                         REFRESH => {
                             dirty = true;
                             suspended = false;
@@ -232,11 +281,32 @@ pub fn play(path: &HSTRING) -> Result<(), Box<dyn Error>> {
                             break;
                         }
                         TOGGLE => {
+                            if msg.wParam.0 == AUTOSTART {
+                                let enable = !settings::registered()?;
+                                if let Err(e) = settings::set_startup(enable) {
+                                    let _ = MessageBoxW(
+                                        Some(control.0),
+                                        &HSTRING::from(e.to_string()),
+                                        w!("Brisa"),
+                                        MB_OK | MB_ICONERROR,
+                                    );
+                                }
+                                CheckMenuItem(
+                                    menu,
+                                    AUTOSTART as u32,
+                                    if settings::registered()? {
+                                        MF_CHECKED.0
+                                    } else {
+                                        MF_UNCHECKED.0
+                                    },
+                                );
+                                break;
+                            }
                             if let Some(d) = msg.wParam.0.checked_sub(1).and_then(|i| known.get(i))
                             {
-                                if !manual.remove(&d.id) {
-                                    manual.insert(d.id.clone());
-                                }
+                                let pref = profiles.get_mut(&d.id).unwrap();
+                                settings::save_pause(&d.id, !pref.1)?;
+                                pref.1 = !pref.1;
                             }
                             break;
                         }

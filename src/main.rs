@@ -1,6 +1,8 @@
+#![windows_subsystem = "windows"]
 mod displays;
 mod media;
 mod session;
+mod settings;
 
 use std::{error::Error, path::Path};
 use windows::{
@@ -92,44 +94,115 @@ impl Drop for Window {
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args_os().skip(1);
-    let first = args
-        .next()
-        .ok_or("Uso: brisa-wallpaper [--check] arquivo.mp4")?;
-    let check = first == "--check";
-    let path = if check {
-        args.next().ok_or("Informe o arquivo MP4.")?
-    } else {
-        first
-    };
-    if args.next().is_some() {
-        return Err("Informe apenas um arquivo MP4.".into());
-    }
-    let (_file, name) = media::open_local(Path::new(&path))?;
-    unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        let result = (|| -> Result<(), Box<dyn Error>> {
+struct MediaRuntime;
+impl MediaRuntime {
+    fn start() -> windows::core::Result<Self> {
+        unsafe {
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-            let result = match media::validate_video(&name) {
-                Ok(true) if check => {
-                    println!("MP4/H.264 compatível.");
-                    Ok(())
-                }
-                Ok(true) => session::play(&name),
-                Ok(false) => {
-                    Err("Vídeo incompatível. Use H.264 com até 8192 pixels por dimensão.".into())
-                }
-                Err(error) => Err(error.into()),
-            };
-            MFShutdown()?;
-            result
-        })();
-        CoUninitialize();
-        result
+        }
+        Ok(Self)
+    }
+}
+impl Drop for MediaRuntime {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = MFShutdown();
+        }
     }
 }
 
+fn validated(path: &Path) -> Result<(std::fs::File, windows::core::HSTRING), Box<dyn Error>> {
+    let (file, name) = media::open_local(path)?;
+    if !media::validate_video(&name)? {
+        return Err("Use um MP4/H.264 de até 8192 pixels por dimensão.".into());
+    }
+    Ok((file, name))
+}
+struct Instance(HANDLE);
+impl Drop for Instance {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let startup = matches!(&args[..],[s] if s=="--startup");
+    if !startup {
+        unsafe {
+            use windows::Win32::System::Console::*;
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+    let (path,target,check)=match &args[..] {
+        [] => (None,None,false),
+        [s] if s=="--startup" || s=="--restore" => (None,None,false),
+        [s,value] if s=="--autostart" => {return match value.to_str() {
+            Some("on")=>settings::set_startup(true),Some("off")=>settings::set_startup(false),
+            _=>Err("Use --autostart on ou off.".into()) };},
+        [s,p] if s=="--check" => (Some(Path::new(p)),None,true),
+        [s,monitor,p] if s=="--monitor"=>(Some(Path::new(p)),Some(monitor.to_string_lossy().into_owned()),false),
+        [p] => (Some(Path::new(p)),None,false),
+        _=>return Err("Uso: brisa-wallpaper [arquivo.mp4 | --monitor DISPLAY1 arquivo.mp4 | --restore | --autostart on/off]".into())
+    };
+    let _instance = if check {
+        None
+    } else {
+        let handle = unsafe {
+            windows::Win32::System::Threading::CreateMutexW(
+                None,
+                false,
+                w!("Local\\BrisaWallpaper.Player"),
+            )?
+        };
+        let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        let guard = Instance(handle);
+        if exists {
+            if startup {
+                return Ok(());
+            }
+            return Err("Feche o Brisa em execução antes de abrir outro perfil.".into());
+        }
+        Some(guard)
+    };
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+    }
+    let result = (|| {
+        let runtime = path.map(|_| MediaRuntime::start()).transpose()?;
+        let imported = path.map(validated).transpose()?;
+        if check {
+            println!("MP4/H.264 compatível.");
+            return Ok(());
+        }
+        if let Some((_, name)) = &imported {
+            let screens = displays::connected()?;
+            if let Some(target) = target {
+                let screen = screens
+                    .iter()
+                    .find(|d| {
+                        d.name
+                            .trim_start_matches(r"\\.\")
+                            .eq_ignore_ascii_case(&target)
+                    })
+                    .ok_or("Monitor não encontrado. Use o nome mostrado no menu do Brisa.")?;
+                settings::save_wallpaper(&screen.id, name)?;
+            } else {
+                settings::save_wallpaper("", name)?;
+                for d in screens {
+                    settings::save_wallpaper(&d.id, name)?;
+                }
+            }
+        }
+        session::play(runtime, startup)
+    })();
+    unsafe {
+        CoUninitialize();
+    }
+    result
+}
 fn main() {
     if let Err(error) = run() {
         eprintln!("Brisa: {error}");

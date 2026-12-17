@@ -14,7 +14,22 @@ cargo run --release -- "C:\Videos\paisagem.mp4"
 
 Clique no nome da tela na janela do Brisa para alternar a pausa manual. Uma janela maximizada ou em tela cheia também pausa a reprodução no monitor que cobre. Ao liberar a tela, a reprodução volta se a pausa manual estiver desligada. Fechar o controle encerra o Brisa.
 
-Durante a sessão, o app guarda a pausa manual por identificação da tela. Ao receber uma notificação de suspensão, libera os players. Ao retomar ou detectar mudança de monitores, recompõe a saída nos monitores disponíveis. Um player recriado começa no início do vídeo.
+O Brisa salva o caminho do vídeo e a pausa manual de cada monitor no perfil do usuário do Windows. A pausa automática é recalculada conforme as janelas abertas. Ao receber uma notificação de suspensão, o app libera os players. Ao retomar ou detectar mudança de monitores, recompõe a saída nos monitores disponíveis. Um player recriado começa no início do vídeo.
+
+## Restaurar ao entrar no Windows
+
+Use uma cópia do executável em uma pasta permanente, aplique o primeiro vídeo e clique em **Iniciar com o Windows** na janela do Brisa. Clique novamente para desativar. O Windows também permite bloquear a partida em **Aplicativos de inicialização**. A opção é individual para cada conta.
+
+Ao entrar, o Brisa abre minimizado, aguarda o primeiro ciclo do temporizador e consulta os monitores conectados. O decodificador só é inicializado quando uma tela tem um arquivo configurado e pode reproduzir. Se o arquivo estiver indisponível, o fundo do Windows continua visível e o app tenta novamente após 30 segundos.
+
+Feche a sessão atual do Brisa antes de aplicar um perfil pela linha de comando. Um arquivo sem seletor define o vídeo dos monitores conectados e o padrão para telas novas. Para trocar apenas uma tela, use o nome mostrado no menu. Exemplos para um executável instalado:
+
+```powershell
+.\brisa-wallpaper.exe --monitor DISPLAY2 "C:\Videos\mar.mp4"
+.\brisa-wallpaper.exe --restore
+.\brisa-wallpaper.exe --autostart on
+.\brisa-wallpaper.exe --autostart off
+```
 
 Para verificar um arquivo sem aplicar o wallpaper, use `cargo run -- --check "C:\Videos\paisagem.mp4"`. Os testes unitários rodam com `cargo test`.
 
