@@ -2,7 +2,21 @@
 
 Brisa é um projeto de aplicativo para Windows 11 que transforma vídeos locais em papéis de parede animados. A ideia é simples: escolha um vídeo para cada monitor e decida o que acontece quando você abre um jogo, desconecta uma tela ou passa a usar a bateria.
 
-**Fase atual:** planejamento. O primeiro marco é um protótipo em Rust. O desempenho será publicado depois de medido em hardware real.
+**Fase atual:** protótipo executável em Rust para Windows 11. Ele reproduz o mesmo MP4 local em cada monitor, em loop e sem áudio.
+
+## Executar o protótipo
+
+Com o Rust e as ferramentas de compilação MSVC instalados, abra o PowerShell na pasta do projeto:
+
+```powershell
+cargo run --release -- "C:\Videos\paisagem.mp4"
+```
+
+Clique no nome da tela na janela do Brisa para alternar a pausa manual. Uma janela maximizada ou em tela cheia também pausa a reprodução no monitor que cobre. Ao liberar a tela, a reprodução volta se a pausa manual estiver desligada. Fechar o controle encerra o Brisa.
+
+Durante a sessão, o app guarda a pausa manual por identificação da tela. Ao receber uma notificação de suspensão, libera os players. Ao retomar ou detectar mudança de monitores, recompõe a saída nos monitores disponíveis. Um player recriado começa no início do vídeo.
+
+Para verificar um arquivo sem aplicar o wallpaper, use `cargo run -- --check "C:\Videos\paisagem.mp4"`. Os testes unitários rodam com `cargo test`.
 
 ## Como será usar o Brisa
 
