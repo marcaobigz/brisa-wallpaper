@@ -2,11 +2,11 @@
 
 Brisa é um projeto de aplicativo para Windows 11 que transforma vídeos locais em papéis de parede animados. A ideia é simples: escolha um vídeo para cada monitor e decida o que acontece quando você abre um jogo, desconecta uma tela ou passa a usar a bateria.
 
-**Versão pública 0.1.0 para Windows 11 x64.** O Brisa reproduz MP4/H.264 locais em loop, com controle por monitor.
+**Versão pública 0.2.0 para Windows 11 x64.** O Brisa reproduz MP4/H.264 locais em loop, com controle por monitor.
 
-[Site e instruções](https://brisa-wallpaper.pressao-mundial-loggi.workers.dev/) · [Baixar executável](https://github.com/marcaobigz/brisa-wallpaper/releases/download/v0.1.0/brisa-wallpaper-windows-x64.exe) · [Release e SHA-256](https://github.com/marcaobigz/brisa-wallpaper/releases/tag/v0.1.0)
+[Site e instruções](https://brisa-wallpaper.pressao-mundial-loggi.workers.dev/) · [Baixar executável](https://github.com/marcaobigz/brisa-wallpaper/releases/download/v0.2.0/brisa-wallpaper-windows-x64.exe) · [Release e SHA-256](https://github.com/marcaobigz/brisa-wallpaper/releases/tag/v0.2.0)
 
-## Usar a interface da branch principal
+## Compilar e usar a interface
 
 Com o Rust e as ferramentas de compilação MSVC instalados, abra o PowerShell na pasta do projeto:
 
@@ -14,7 +14,7 @@ Com o Rust e as ferramentas de compilação MSVC instalados, abra o PowerShell n
 cargo run --release
 ```
 
-Selecione um monitor, clique em **Escolher vídeo…** e abra um MP4/H.264. A janela mostra o arquivo atual e o estado da tela. Cancelar o seletor ou escolher um arquivo incompatível preserva a escolha anterior. Essa interface está no código da branch principal e é posterior à versão 0.1.0.
+Selecione um monitor, clique em **Escolher vídeo…** e abra um MP4/H.264. A janela mostra o arquivo atual e o estado da tela. Cancelar o seletor ou escolher um arquivo incompatível preserva a escolha anterior.
 
 Use **Pausar** ou **Retomar** na janela ou clique com o botão direito no ícone do Brisa na bandeja e escolha o monitor. A pausa automática continua valendo enquanto uma janela maximizada ou em tela cheia cobre a tela. O botão **X** recolhe o controle para a bandeja. Use **Abrir Brisa** para voltar ou **Sair do Brisa** para encerrar a reprodução.
 
