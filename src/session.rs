@@ -101,7 +101,14 @@ pub unsafe extern "system" fn control_proc(
     }
 }
 
+#[derive(Clone, Copy)]
+enum RestoreFrame {
+    Starting(i64),
+    Pausing(i64),
+    Seeking,
+}
 struct Renderer {
+    restore: Option<RestoreFrame>,
     covered_since: Option<Instant>,
     player: IMFPMediaPlayer,
     surface: Window,
@@ -124,6 +131,7 @@ impl Renderer {
         host: HWND,
         display: &Display,
         serial: usize,
+        paused_position: Option<i64>,
     ) -> Result<Self, Box<dyn Error>> {
         unsafe {
             let (file, name) = validated(path)?;
@@ -164,7 +172,12 @@ impl Renderer {
                 WS_EX_NOACTIVATE,
                 w!("STATIC"),
                 None,
-                WS_CHILD | WS_VISIBLE,
+                WS_CHILD
+                    | if paused_position.is_some() {
+                        WINDOW_STYLE(0)
+                    } else {
+                        WS_VISIBLE
+                    },
                 x,
                 y,
                 w as i32,
@@ -190,6 +203,7 @@ impl Renderer {
                 Some(&mut player),
             )?;
             let renderer = Self {
+                restore: paused_position.map(RestoreFrame::Starting),
                 covered_since: None,
                 player: player.ok_or("Falha ao criar player")?,
                 surface,
@@ -199,11 +213,41 @@ impl Renderer {
                 paused: true,
             };
             renderer.player.SetMute(true)?;
+            if paused_position.is_some() {
+                renderer.player.Play()?;
+            }
             Ok(renderer)
         }
     }
+    fn position(&self) -> Option<i64> {
+        let value = unsafe { self.player.GetPosition(&MFP_POSITIONTYPE_100NS) }.ok()?;
+        i64::try_from(&value).ok().filter(|&position| position >= 0)
+    }
+
+    fn transport(&mut self, event: MFP_EVENT_TYPE) -> windows::core::Result<()> {
+        unsafe {
+            match (self.restore, event) {
+                (Some(RestoreFrame::Starting(position)), MFP_EVENT_TYPE_PLAY) => {
+                    self.player.Pause()?;
+                    self.restore = Some(RestoreFrame::Pausing(position));
+                }
+                (Some(RestoreFrame::Pausing(position)), MFP_EVENT_TYPE_PAUSE) => {
+                    self.player
+                        .SetPosition(&MFP_POSITIONTYPE_100NS, &position.into())?;
+                    self.restore = Some(RestoreFrame::Seeking);
+                }
+                (Some(RestoreFrame::Seeking), MFP_EVENT_TYPE_POSITION_SET) => {
+                    let _ = ShowWindow(self.surface.0, SW_SHOWNA);
+                    self.player.UpdateVideo()?;
+                    self.restore = None;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
     fn pause(&mut self, paused: bool) -> windows::core::Result<()> {
-        if paused != self.paused {
+        if self.restore.is_none() && paused != self.paused {
             unsafe {
                 if paused {
                     self.player.Pause()?
@@ -498,16 +542,29 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                         }
                         if !renderers.contains_key(&d.id) {
                             let Some(path) = path else { continue };
-                            if paused || retry.get(&d.id).is_some_and(|t| Instant::now() < *t) {
+                            if (paused && !*manual)
+                                || retry.get(&d.id).is_some_and(|t| Instant::now() < *t)
+                            {
                                 continue;
                             }
                             if runtime.is_none() {
                                 runtime = Some(MediaRuntime::start()?);
                             }
                             serial += 1;
-                            match desktop_host()
-                                .and_then(|host| Renderer::new(path, control.0, host, d, serial))
-                            {
+                            match desktop_host().and_then(|host| {
+                                Renderer::new(
+                                    path,
+                                    control.0,
+                                    host,
+                                    d,
+                                    serial,
+                                    if *manual {
+                                        Some(settings::paused_position(&d.id, path)?)
+                                    } else {
+                                        None
+                                    },
+                                )
+                            }) {
                                 Ok(v) => {
                                     renderers.insert(d.id.clone(), v);
                                 }
@@ -815,7 +872,8 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                                             }
                                             let (_file, name) = validated(&path)?;
                                             settings::save_wallpaper(&d.id, &name)?;
-                                            profiles.get_mut(&d.id).unwrap().0 = Some(path);
+                                            profiles.get_mut(&d.id).unwrap().0 =
+                                                Some(PathBuf::from(name.to_os_string()));
                                             retry.remove(&d.id);
                                             preview_retry = None;
                                             if d.primary {
@@ -862,11 +920,32 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             }
                             if let Some(d) = command.checked_sub(1).and_then(|i| known.get(i)) {
                                 let pref = profiles.get_mut(&d.id).unwrap();
-                                settings::save_pause(&d.id, !pref.1)?;
-                                pref.1 = !pref.1;
+                                let next = !pref.1;
+                                let position = next
+                                    .then(|| renderers.get(&d.id).and_then(Renderer::position))
+                                    .flatten();
+                                settings::save_pause(&d.id, next, pref.0.as_deref().zip(position))?;
+                                pref.1 = next;
+                                if next {
+                                    renderers.remove(&d.id);
+                                }
+                                retry.remove(&d.id);
                                 panel.show(selected.and_then(|d| profiles.get(&d.id)));
                             }
                             break;
+                        }
+                        TRANSPORT_EVENT => {
+                            if let Some((id, renderer)) =
+                                renderers.iter_mut().find(|(_, v)| v.serial == msg.wParam.0)
+                                && let Err(error) =
+                                    renderer.transport(MFP_EVENT_TYPE(msg.lParam.0 as i32))
+                            {
+                                eprintln!("Restauração do quadro: {error}");
+                                let id = id.clone();
+                                renderers.remove(&id);
+                                retry.insert(id, Instant::now() + Duration::from_secs(3));
+                            }
+                            continue;
                         }
                         REPLAY | FAILED => {
                             if let Some((_, player, serial)) = &preview {

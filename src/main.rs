@@ -18,6 +18,7 @@ use windows::{
 };
 
 const REPLAY: u32 = WM_APP + 1;
+const TRANSPORT_EVENT: u32 = WM_APP + 10;
 const FAILED: u32 = WM_APP + 2;
 
 #[implement(IMFPMediaPlayerCallback)]
@@ -40,6 +41,11 @@ impl IMFPMediaPlayerCallback_Impl for Events_Impl {
                     FAILED
                 } else if event.eEventType == MFP_EVENT_TYPE_PLAYBACK_ENDED {
                     REPLAY
+                } else if matches!(
+                    event.eEventType,
+                    MFP_EVENT_TYPE_PLAY | MFP_EVENT_TYPE_PAUSE | MFP_EVENT_TYPE_POSITION_SET
+                ) {
+                    TRANSPORT_EVENT
                 } else {
                     return;
                 };
@@ -47,7 +53,11 @@ impl IMFPMediaPlayerCallback_Impl for Events_Impl {
                     Some(HWND(self.control as _)),
                     message,
                     WPARAM(self.serial),
-                    LPARAM(event.hrEvent.0 as isize),
+                    LPARAM(if message == TRANSPORT_EVENT {
+                        event.eEventType.0 as isize
+                    } else {
+                        event.hrEvent.0 as isize
+                    }),
                 );
             }
         }

@@ -1,4 +1,8 @@
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+};
 use windows::{
     Win32::{Foundation::*, System::Registry::*},
     core::{HSTRING, Result},
@@ -7,6 +11,7 @@ use windows::{
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const MEDIA: &str = r"Software\BrisaWallpaper\Wallpapers";
 const PAUSE: &str = r"Software\BrisaWallpaper\ManualPause";
+const PAUSED_AT: &str = r"Software\BrisaWallpaper\PausedAt";
 const SPEED: &str = r"Software\BrisaWallpaper\Speed";
 const FRAME: &str = r"Software\BrisaWallpaper\Frame";
 const POSITION: &str = r"Software\BrisaWallpaper\Position";
@@ -95,13 +100,85 @@ pub fn wallpaper(id: &str) -> Result<Option<PathBuf>> {
     Ok(read(MEDIA, id)?.map(PathBuf::from))
 }
 pub fn save_wallpaper(id: &str, path: &HSTRING) -> Result<()> {
+    if wallpaper(id)?.as_deref() != Some(Path::new(&path.to_os_string())) {
+        clear_paused_position(id)?;
+    }
     write(MEDIA, id, path)
 }
 pub fn paused(id: &str) -> Result<bool> {
     Ok(read(PAUSE, id)?.is_some_and(|s| s == "1"))
 }
-pub fn save_pause(id: &str, value: bool) -> Result<()> {
-    write(PAUSE, id, &HSTRING::from(if value { "1" } else { "0" }))
+// Keep ManualPause compatible with older profiles. Each bookmark is one registry
+// value containing the 100-ns media position and the associated Windows path.
+fn clear_paused_position(id: &str) -> Result<()> {
+    let result = unsafe {
+        RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(PAUSED_AT),
+            &HSTRING::from(id),
+        )
+    };
+    if result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND {
+        return Ok(());
+    }
+    result.ok()
+}
+
+fn parse_bookmark(value: &OsStr, path: &Path) -> Option<i64> {
+    let units: Vec<u16> = value.encode_wide().collect();
+    let split = units.iter().position(|&unit| unit == b'|' as u16)?;
+    if !path
+        .as_os_str()
+        .encode_wide()
+        .eq(units[split + 1..].iter().copied())
+    {
+        return None;
+    }
+    String::from_utf16(&units[..split])
+        .ok()?
+        .parse::<i64>()
+        .ok()
+        .filter(|&n| n >= 0)
+}
+
+pub fn paused_position(id: &str, path: &Path) -> Result<i64> {
+    Ok(read(PAUSED_AT, id)?
+        .as_deref()
+        .and_then(|v| parse_bookmark(v, path))
+        .unwrap_or(0))
+}
+
+pub fn save_pause(id: &str, paused: bool, bookmark: Option<(&Path, i64)>) -> Result<()> {
+    if paused {
+        if let Some((path, position)) = bookmark {
+            let mut value = OsString::from(format!("{position}|"));
+            value.push(path);
+            write(PAUSED_AT, id, &HSTRING::from(value.as_os_str()))?;
+        } else {
+            clear_paused_position(id)?;
+        }
+    }
+    write(PAUSE, id, &HSTRING::from(if paused { "1" } else { "0" }))?;
+    if !paused {
+        clear_paused_position(id)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bookmark_belongs_to_its_video() {
+        let path = Path::new(r"C:\Vídeos\céu.mp4");
+        assert_eq!(
+            parse_bookmark(OsStr::new(r"101234567|C:\Vídeos\céu.mp4"), path),
+            Some(101234567)
+        );
+        for invalid in [r"101234567|C:\outro.mp4", r"-1|C:\Vídeos\céu.mp4", "1", ""] {
+            assert_eq!(parse_bookmark(OsStr::new(invalid), path), None);
+        }
+    }
 }
 pub fn speed(id: &str) -> Result<f32> {
     Ok(match read(SPEED, id)?.as_deref().and_then(|v| v.to_str()) {

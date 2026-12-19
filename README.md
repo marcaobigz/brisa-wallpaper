@@ -13,7 +13,7 @@ Este repositório reúne o histórico do projeto anteriormente chamado Brisa Wal
 - Inicialização opcional por usuário e restauração das preferências salvas localmente.
 - Prévia do vídeo, informações do monitor e enquadramento **Preencher**, **Ajustar** ou **Esticar** com barra animada; posição e velocidade configuráveis.
 - Cor de destaque do Windows a partir de uma amostra do vídeo do monitor principal, aplicação automática opcional ao trocar o vídeo e restauração da configuração anterior. A integração usa funções internas do Windows e precisa de validação entre versões do sistema.
-- Tratamento de eventos de suspensão e mudança de monitores. Os cenários com duas telas ainda aguardam testes reais.
+- Restauração do quadro pausado por monitor após reconexão, suspensão e novo login no Windows. Consulte o [relatório dos testes em duas telas](docs/TESTE_DOIS_MONITORES.md).
 
 O desenho da janela ainda está em desenvolvimento e **não corresponde integralmente ao layout aprovado**. Veja [levantamento, decisões e pendências](docs/LEVANTAMENTO.md) e a [referência visual](docs/referencias/layout-aprovado.png).
 
