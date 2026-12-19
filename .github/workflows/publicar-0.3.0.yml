@@ -1,0 +1,30 @@
+name: Publicar Brisa para Windows
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publicar-0.3.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testar e compilar
+        shell: pwsh
+        run: |
+          cargo test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Publicar executável e SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = 'brisa-wallpaper-windows-x64.exe'
+          Copy-Item target/x86_64-pc-windows-msvc/release/brisa-wallpaper.exe $name
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content SHA256SUMS.txt "$hash  $name" -Encoding ascii
+          gh release create v0.3.0 $name SHA256SUMS.txt --target $env:GITHUB_SHA --title 'Brisa Wallpaper 0.3.0' --notes 'Windows 11 x64. O Brisa libera o player depois de dois minutos de pausa automática por cobertura e o recria ao descobrir o monitor. A janela informa quando a reprodução está iniciando.'

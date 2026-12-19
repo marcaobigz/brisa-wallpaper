@@ -2,9 +2,9 @@
 
 Brisa é um projeto de aplicativo para Windows 11 que transforma vídeos locais em papéis de parede animados. A ideia é simples: escolha um vídeo para cada monitor e decida o que acontece quando você abre um jogo, desconecta uma tela ou passa a usar a bateria.
 
-**Versão pública 0.2.0 para Windows 11 x64.** O Brisa reproduz MP4/H.264 locais em loop, com controle por monitor.
+**Versão pública 0.3.0 para Windows 11 x64.** O Brisa reproduz MP4/H.264 locais em loop, com controle por monitor.
 
-[Site e instruções](https://brisa-wallpaper.pressao-mundial-loggi.workers.dev/) · [Baixar executável](https://github.com/marcaobigz/brisa-wallpaper/releases/download/v0.2.0/brisa-wallpaper-windows-x64.exe) · [Release e SHA-256](https://github.com/marcaobigz/brisa-wallpaper/releases/tag/v0.2.0)
+[Site e instruções](https://brisa-wallpaper.pressao-mundial-loggi.workers.dev/) · [Baixar executável](https://github.com/marcaobigz/brisa-wallpaper/releases/download/v0.3.0/brisa-wallpaper-windows-x64.exe) · [Release e SHA-256](https://github.com/marcaobigz/brisa-wallpaper/releases/tag/v0.3.0)
 
 ## Compilar e usar a interface
 

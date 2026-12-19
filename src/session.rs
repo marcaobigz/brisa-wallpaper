@@ -43,6 +43,7 @@ pub unsafe extern "system" fn control_proc(
 }
 
 struct Renderer {
+    covered_since: Option<Instant>,
     player: IMFPMediaPlayer,
     surface: Window,
     _media: std::fs::File,
@@ -101,6 +102,7 @@ impl Renderer {
                 Some(&mut player),
             )?;
             let renderer = Self {
+                covered_since: None,
                 player: player.ok_or("Falha ao criar player")?,
                 surface,
                 _media: file,
@@ -266,6 +268,16 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             }
                         }
                         if let Some(v) = renderers.get_mut(&d.id) {
+                            // A manual pause keeps the chosen frame visible on the desktop.
+                            if paused && !manual {
+                                let since = v.covered_since.get_or_insert_with(Instant::now);
+                                if since.elapsed() >= Duration::from_secs(120) {
+                                    renderers.remove(&d.id);
+                                    continue;
+                                }
+                            } else {
+                                v.covered_since = None;
+                            }
                             if let Err(e) = v.pause(paused) {
                                 eprintln!("{}: {e}", d.name);
                                 renderers.remove(&d.id);
@@ -282,8 +294,12 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             displays::covers(r, d.rect) || max && displays::covers(r, d.work)
                         }) {
                             "Pausado enquanto outra janela cobre este monitor"
-                        } else if renderers.contains_key(&d.id) {
-                            "Reproduzindo"
+                        } else if let Some(renderer) = renderers.get(&d.id) {
+                            match renderer.player.GetState() {
+                                Ok(MFP_MEDIAPLAYER_STATE_PLAYING) => "Reproduzindo",
+                                Ok(_) => "Iniciando reprodução",
+                                Err(_) => "Estado do player indisponível",
+                            }
                         } else {
                             "Aguardando reprodução"
                         }
