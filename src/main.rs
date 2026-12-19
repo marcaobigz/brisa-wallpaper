@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod accent;
 mod displays;
 mod interface;
 mod media;
@@ -23,11 +24,18 @@ const FAILED: u32 = WM_APP + 2;
 struct Events {
     control: usize,
     serial: usize,
+    stretch: bool,
 }
 impl IMFPMediaPlayerCallback_Impl for Events_Impl {
     fn OnMediaPlayerEvent(&self, header: *const MFP_EVENT_HEADER) {
         unsafe {
             if let Some(event) = header.as_ref() {
+                if event.eEventType == MFP_EVENT_TYPE_PLAY && event.hrEvent.is_ok() && self.stretch
+                {
+                    if let Some(player) = event.pMediaPlayer.as_ref() {
+                        let _ = player.SetAspectRatioMode(MFVideoARMode_None.0 as u32);
+                    }
+                }
                 let message = if event.hrEvent.is_err() {
                     FAILED
                 } else if event.eEventType == MFP_EVENT_TYPE_PLAYBACK_ENDED {
@@ -131,6 +139,7 @@ impl Drop for Instance {
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let startup = matches!(&args[..],[s] if s=="--startup");
+    let color_check = matches!(&args[..], [s, _] if s == "--sample-color");
     if !startup {
         unsafe {
             use windows::Win32::System::Console::*;
@@ -143,7 +152,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         [s,value] if s=="--autostart" => {return match value.to_str() {
             Some("on")=>settings::set_startup(true),Some("off")=>settings::set_startup(false),
             _=>Err("Use --autostart on ou off.".into()) };},
-        [s,p] if s=="--check" => (Some(Path::new(p)),None,true),
+        [s,p] if s=="--check" || s=="--sample-color" => (Some(Path::new(p)),None,true),
         [s,monitor,p] if s=="--monitor"=>(Some(Path::new(p)),Some(monitor.to_string_lossy().into_owned()),false),
         [p] => (Some(Path::new(p)),None,false),
         _=>return Err("Uso: brisa-wallpaper [arquivo.mp4 | --monitor DISPLAY1 arquivo.mp4 | --restore | --autostart on/off]".into())
@@ -173,7 +182,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     return Ok(());
                 }
             }
-            return Err("Feche o Brisa em execução antes de abrir outro perfil.".into());
+            return Err("Feche o WallbZ em execução antes de abrir outro perfil.".into());
         }
         Some(guard)
     };
@@ -184,7 +193,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         let runtime = path.map(|_| MediaRuntime::start()).transpose()?;
         let imported = path.map(validated).transpose()?;
         if check {
-            println!("MP4/H.264 compatível.");
+            if color_check {
+                let rgb = media::sample_color(&imported.as_ref().unwrap().1)?;
+                println!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+            } else {
+                println!("MP4/H.264 compatível.");
+            }
             return Ok(());
         }
         if let Some((_, name)) = &imported {
@@ -197,7 +211,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                             .trim_start_matches(r"\\.\")
                             .eq_ignore_ascii_case(&target)
                     })
-                    .ok_or("Monitor não encontrado. Use o nome mostrado no menu do Brisa.")?;
+                    .ok_or("Monitor não encontrado. Use o nome mostrado no menu do WallbZ.")?;
                 settings::save_wallpaper(&screen.id, name)?;
             } else {
                 settings::save_wallpaper("", name)?;
@@ -215,7 +229,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 fn main() {
     if let Err(error) = run() {
-        eprintln!("Brisa: {error}");
+        eprintln!("WallbZ: {error}");
         std::process::exit(1);
     }
 }

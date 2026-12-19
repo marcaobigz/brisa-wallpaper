@@ -7,6 +7,10 @@ use windows::{
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const MEDIA: &str = r"Software\BrisaWallpaper\Wallpapers";
 const PAUSE: &str = r"Software\BrisaWallpaper\ManualPause";
+const SPEED: &str = r"Software\BrisaWallpaper\Speed";
+const FRAME: &str = r"Software\BrisaWallpaper\Frame";
+const POSITION: &str = r"Software\BrisaWallpaper\Position";
+const COLOR_STATE: &str = r"Software\BrisaWallpaper\Color";
 
 fn read(key: &str, name: &str) -> Result<Option<OsString>> {
     let key = HSTRING::from(key);
@@ -56,6 +60,36 @@ fn write(key: &str, name: &str, value: &HSTRING) -> Result<()> {
         .ok()
     }
 }
+pub fn saved_color() -> Result<Option<OsString>> {
+    read(COLOR_STATE, "Previous")
+}
+pub fn save_color(value: &str) -> Result<()> {
+    write(COLOR_STATE, "Previous", &HSTRING::from(value))
+}
+pub fn clear_color() -> Result<()> {
+    let result = unsafe {
+        RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(COLOR_STATE),
+            &HSTRING::from("Previous"),
+        )
+    };
+    if result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND {
+        Ok(())
+    } else {
+        result.ok()
+    }
+}
+pub fn automatic_color() -> Result<bool> {
+    Ok(read(COLOR_STATE, "Automatic")?.is_some_and(|v| v == "1"))
+}
+pub fn set_automatic_color(enabled: bool) -> Result<()> {
+    write(
+        COLOR_STATE,
+        "Automatic",
+        &HSTRING::from(if enabled { "1" } else { "0" }),
+    )
+}
 
 pub fn wallpaper(id: &str) -> Result<Option<PathBuf>> {
     Ok(read(MEDIA, id)?.map(PathBuf::from))
@@ -68,6 +102,43 @@ pub fn paused(id: &str) -> Result<bool> {
 }
 pub fn save_pause(id: &str, value: bool) -> Result<()> {
     write(PAUSE, id, &HSTRING::from(if value { "1" } else { "0" }))
+}
+pub fn speed(id: &str) -> Result<f32> {
+    Ok(match read(SPEED, id)?.as_deref().and_then(|v| v.to_str()) {
+        Some("0.5") => 0.5,
+        Some("1.5") => 1.5,
+        _ => 1.0,
+    })
+}
+pub fn save_speed(id: &str, speed: f32) -> Result<()> {
+    write(SPEED, id, &HSTRING::from(speed.to_string()))
+}
+pub fn frame(id: &str) -> Result<u32> {
+    Ok(match read(FRAME, id)?.as_deref().and_then(|v| v.to_str()) {
+        Some("fill") => 0,
+        Some("stretch") => 2,
+        _ => 1,
+    })
+}
+pub fn save_frame(id: &str, value: u32) -> Result<()> {
+    write(
+        FRAME,
+        id,
+        &HSTRING::from(match value {
+            0 => "fill",
+            2 => "stretch",
+            _ => "fit",
+        }),
+    )
+}
+pub fn position(id: &str) -> Result<u32> {
+    Ok(read(POSITION, id)?
+        .and_then(|s| s.to_str().and_then(|v| v.parse::<u32>().ok()))
+        .filter(|v| *v <= 8)
+        .unwrap_or(4))
+}
+pub fn save_position(id: &str, value: u32) -> Result<()> {
+    write(POSITION, id, &HSTRING::from(value.min(8).to_string()))
 }
 pub fn registered() -> Result<bool> {
     Ok(read(RUN, "BrisaWallpaper")?.is_some())

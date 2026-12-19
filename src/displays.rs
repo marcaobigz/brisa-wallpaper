@@ -13,6 +13,8 @@ pub struct Display {
     pub name: String,
     pub rect: RECT,
     pub work: RECT,
+    pub refresh_hz: Option<u32>,
+    pub primary: bool,
 }
 
 fn string(buf: &[u16]) -> String {
@@ -36,11 +38,29 @@ unsafe extern "system" fn collect(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARA
             } else {
                 name.clone()
             };
+            let mut mode = DEVMODEW {
+                dmSize: size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            let refresh_hz = if EnumDisplaySettingsW(
+                PCWSTR(info.szDevice.as_ptr()),
+                ENUM_CURRENT_SETTINGS,
+                &mut mode,
+            )
+            .as_bool()
+                && mode.dmDisplayFrequency > 1
+            {
+                Some(mode.dmDisplayFrequency)
+            } else {
+                None
+            };
             (*(data.0 as *mut Vec<Display>)).push(Display {
                 id,
                 name,
                 rect: info.monitorInfo.rcMonitor,
                 work: info.monitorInfo.rcWork,
+                refresh_hz,
+                primary: info.monitorInfo.dwFlags & 1 != 0,
             });
         }
     }

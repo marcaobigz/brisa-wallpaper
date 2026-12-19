@@ -1,66 +1,41 @@
-# Brisa Wallpaper
+# WallbZ · by BigZ Studio
 
-Brisa é um projeto de aplicativo para Windows 11 que transforma vídeos locais em papéis de parede animados. A ideia é simples: escolha um vídeo para cada monitor e decida o que acontece quando você abre um jogo, desconecta uma tela ou passa a usar a bateria.
+WallbZ é um aplicativo para Windows que usa vídeos locais como papéis de parede animados. A proposta é oferecer uma experiência leve, privada e fácil de configurar, com controle individual por monitor e recuperação confiável quando a configuração das telas muda.
 
-**Versão pública 0.3.0 para Windows 11 x64.** O Brisa reproduz MP4/H.264 locais em loop, com controle por monitor.
+Este repositório reúne o histórico do projeto anteriormente chamado Brisa Wallpaper e a implementação local do WallbZ. A versão pública existente ainda é o **Brisa 0.3.0**; as mudanças de identidade e interface aqui descritas ainda precisam de revisão e não foram publicadas.
 
-[Site e instruções](https://brisa-wallpaper.pressao-mundial-loggi.workers.dev/) · [Baixar executável](https://github.com/marcaobigz/brisa-wallpaper/releases/download/v0.3.0/brisa-wallpaper-windows-x64.exe) · [Release e SHA-256](https://github.com/marcaobigz/brisa-wallpaper/releases/tag/v0.3.0)
+![Identidade aprovada](docs/referencias/identidade-aprovada.png)
 
-## Compilar e usar a interface
+## O que existe na versão local
 
-Com o Rust e as ferramentas de compilação MSVC instalados, abra o PowerShell na pasta do projeto:
+- Reprodução em loop de MP4 local usando Windows Media Foundation, atrás dos ícones da área de trabalho.
+- Seleção, vídeo e pausa manual por monitor, com controles na janela e na bandeja.
+- Inicialização opcional por usuário e restauração das preferências salvas localmente.
+- Prévia do vídeo, informações do monitor e enquadramento **Preencher**, **Ajustar** ou **Esticar** com barra animada; posição e velocidade configuráveis.
+- Cor de destaque do Windows a partir de uma amostra do vídeo do monitor principal, aplicação automática opcional ao trocar o vídeo e restauração da configuração anterior. A integração usa funções internas do Windows e precisa de validação entre versões do sistema.
+- Tratamento de eventos de suspensão e mudança de monitores. Os cenários com duas telas ainda aguardam testes reais.
 
-```powershell
-cargo run --release
-```
+O desenho da janela ainda está em desenvolvimento e **não corresponde integralmente ao layout aprovado**. Veja [levantamento, decisões e pendências](docs/LEVANTAMENTO.md) e a [referência visual](docs/referencias/layout-aprovado.png).
 
-Selecione um monitor, clique em **Escolher vídeo…** e abra um MP4/H.264. A janela mostra o arquivo atual e o estado da tela. Cancelar o seletor ou escolher um arquivo incompatível preserva a escolha anterior.
+## Compilar e executar
 
-Use **Pausar** ou **Retomar** na janela ou clique com o botão direito no ícone do Brisa na bandeja e escolha o monitor. A pausa automática continua valendo enquanto uma janela maximizada ou em tela cheia cobre a tela. O botão **X** recolhe o controle para a bandeja. Use **Abrir Brisa** para voltar ou **Sair do Brisa** para encerrar a reprodução.
-
-O Brisa salva o caminho do vídeo e a pausa manual de cada monitor no perfil do usuário do Windows. A pausa automática é recalculada conforme as janelas abertas. Ao receber uma notificação de suspensão, o app libera os players. Ao retomar ou detectar mudança de monitores, recompõe a saída nos monitores disponíveis. Um player recriado começa no início do vídeo.
-
-## Restaurar ao entrar no Windows
-
-Use uma cópia do executável em uma pasta permanente, aplique o primeiro vídeo e clique em **Iniciar com o Windows** na janela do Brisa. Clique novamente para desativar. O Windows também permite bloquear a partida em **Aplicativos de inicialização**. A opção é individual para cada conta.
-
-Ao entrar, o Brisa inicia na bandeja, aguarda o primeiro ciclo do temporizador e consulta os monitores conectados. O decodificador só é inicializado quando uma tela tem um arquivo configurado e pode reproduzir. Se o arquivo estiver indisponível, o fundo do Windows continua visível e o app tenta novamente após 30 segundos.
-
-Feche a sessão atual do Brisa antes de aplicar um perfil pela linha de comando. Um arquivo sem seletor define o vídeo dos monitores conectados e o padrão para telas novas. Para trocar apenas uma tela, use o nome mostrado no menu. Exemplos para um executável instalado:
+É necessário Windows, Rust e as ferramentas C++ MSVC. No PowerShell, nesta pasta:
 
 ```powershell
-.\brisa-wallpaper.exe --monitor DISPLAY2 "C:\Videos\mar.mp4"
-.\brisa-wallpaper.exe --restore
-.\brisa-wallpaper.exe --autostart on
-.\brisa-wallpaper.exe --autostart off
+cargo test --locked
+cargo run --release --locked
 ```
 
-Para verificar um arquivo sem aplicar o wallpaper, use `cargo run -- --check "C:\Videos\paisagem.mp4"`. Os testes unitários rodam com `cargo test`.
+O binário local é gerado em `target/release/brisa-wallpaper.exe`. O nome técnico e as chaves de configuração antigas ainda são mantidos por compatibilidade. Use o seletor da janela para escolher um MP4/H.264. Fechar a janela recolhe o aplicativo para a bandeja; use o menu da bandeja para sair.
 
-## Como será usar o Brisa
+## Arquivos do projeto
 
-1. Arraste um MP4 com vídeo H.264 e escolha o monitor.
-2. Selecione a regra de pausa. Durante um jogo, o segundo monitor poderá continuar animado ou acompanhar a pausa do principal.
-3. Feche a janela. O ícone da bandeja mostrará o estado de cada tela, com mensagens como “Pausado por tela cheia”.
-4. Se quiser restaurar o perfil ao entrar no Windows, ative a inicialização para a sua conta.
+- `src/`: reprodução, monitores, interface, configurações e cores do Windows.
+- `assets/`: ícone e fontes incorporados ao aplicativo.
+- `docs/`: levantamento e referências aprovadas.
+- `PESQUISA.md`: pesquisa inicial e fontes.
+- `TESTE_CORES.md`: roteiro de validação da cor do Windows.
+- `site/`: site do Brisa existente, ainda não atualizado para esta identidade.
+- `target/`: compilações e materiais locais de testes; não é incluído no Git.
 
-O vídeo e as preferências ficarão no computador. O importador aceitará mídia local validada. Se o arquivo mudar de lugar, o app preservará o fundo estático e indicará pela bandeja como escolher outro.
-
-## Plano de desenvolvimento
-
-| Marco | Entrega | Como vamos validar |
-| --- | --- | --- |
-| 1. Reprodução | Núcleo em Rust e vídeo local via Media Foundation e Direct3D 11 | Reproduzir em loop atrás dos ícones, fechar o app e recuperar a área de trabalho. Rejeitar arquivos inválidos. |
-| 2. Monitores e pausa | Perfil por tela, pausa manual, por cobertura e por bateria | Testar um jogo em um monitor, reconectar o segundo e retomar após suspensão e reinício do Explorer. |
-| 3. Inicialização | Opção por usuário, restauração do perfil e recuperação com imagem estática | Comparar logons com a opção ligada e desligada. Verificar que desativá-la pelo Windows é respeitado. |
-| 4. Primeira versão pública | Distribuição pelo GitHub e site estático na Cloudflare | Testar instalação e remoção em conta comum e publicar resultados com hardware, vídeo e configurações usados. |
-
-## Como avaliaremos o desempenho
-
-Usaremos o mesmo vídeo, resolução e taxa de quadros no Brisa, no Wallpaper Engine e no Lively, com fundo estático como referência. Mediremos memória e consumo de energia com o desktop visível, regularidade dos quadros do jogo com o wallpaper pausado e custo de manter a segunda tela animada. No logon, registraremos separadamente o tempo até o desktop utilizável e o tempo do início do processo ao primeiro quadro.
-
-## Site e dados
-
-O site de apresentação e os links de download serão hospedados na Cloudflare. A primeira versão guardará as configurações localmente e funcionará offline. Se surgir um recurso que precise de dados compartilhados, como um catálogo público, usaremos Postgres no Neon por meio de uma API. As credenciais ficarão no servidor.
-
-As decisões sobre recuperação de monitores, pausa e inicialização vieram de [relatos de usuários e da pesquisa do projeto](PESQUISA.md).
+As preferências ficam no computador e o app funciona sem banco de dados. Caso um recurso futuro necessite dados compartilhados, a intenção é avaliar Neon no servidor. O site é hospedado na Cloudflare; nenhuma alteração no site ou GitHub acompanha esta revisão local.

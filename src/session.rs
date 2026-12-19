@@ -28,7 +28,66 @@ pub unsafe extern "system" fn control_proc(
 ) -> LRESULT {
     unsafe {
         let signal = match msg {
+            WM_ERASEBKGND => {
+                use windows::Win32::Graphics::Gdi::*;
+                let dc = HDC(wp.0 as _);
+                let mut rect = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rect);
+                FillRect(dc, &rect, ui::background());
+                let sidebar = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 220,
+                    bottom: rect.bottom,
+                };
+                FillRect(dc, &sidebar, ui::sidebar_brush());
+                // Display the same approved symbol used by the window and tray.
+                if let Ok(icon) = ui::BrandIcon::load(64) {
+                    let _ = DrawIconEx(dc, 32, 12, icon.0, 58, 58, 0, None, DI_NORMAL);
+                }
+                let brush = SelectObject(dc, ui::panel_brush().into());
+                let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                let _ = RoundRect(dc, 900, 32, 1235, 630, 18, 18);
+                SelectObject(dc, pen);
+                SelectObject(dc, brush);
+                return LRESULT(1);
+            }
+            WM_DRAWITEM if lp.0 != 0 => {
+                ui::draw_button(&*(lp.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT));
+                return LRESULT(1);
+            }
+            WM_CTLCOLORSTATIC => {
+                use windows::Win32::Graphics::Gdi::{HDC, SetBkMode, SetTextColor, TRANSPARENT};
+                let dc = HDC(wp.0 as _);
+                SetTextColor(dc, COLORREF(0x00f6f4f1));
+                SetBkMode(dc, TRANSPARENT);
+                let mut rect = RECT::default();
+                let control = HWND(lp.0 as _);
+                if GetWindowRect(control, &mut rect).is_ok() {
+                    let mut point = POINT {
+                        x: rect.left,
+                        y: rect.top,
+                    };
+                    if ScreenToClient(hwnd, &mut point).as_bool() {
+                        if point.x < 220 {
+                            return LRESULT(ui::sidebar_brush().0 as isize);
+                        }
+                        if point.x >= 900 {
+                            return LRESULT(ui::panel_brush().0 as isize);
+                        }
+                    }
+                }
+                return LRESULT(ui::background().0 as isize);
+            }
             WM_CLOSE => CLOSE,
+            WM_HSCROLL
+                if !lp.0.eq(&0)
+                    && GetDlgCtrlID(HWND(lp.0 as _)) == ui::SPEED as i32
+                    && (wp.0 & 0xffff) == windows::Win32::UI::Controls::TB_ENDTRACK as usize =>
+            {
+                let _ = PostMessageW(Some(hwnd), TOGGLE, WPARAM(ui::SPEED | (1 << 16)), LPARAM(0));
+                return LRESULT(0);
+            }
             ui::TRAY => TRAY_EVENT,
             m if m != 0 && m == taskbar_created() => READD,
             WM_DISPLAYCHANGE => REFRESH,
@@ -46,6 +105,7 @@ struct Renderer {
     covered_since: Option<Instant>,
     player: IMFPMediaPlayer,
     surface: Window,
+    _viewport: Window,
     _media: std::fs::File,
     serial: usize,
     paused: bool,
@@ -73,7 +133,7 @@ impl Renderer {
                 y: r.top,
             };
             ScreenToClient(host, &mut origin).ok()?;
-            let surface = Window(CreateWindowExW(
+            let viewport = Window(CreateWindowExW(
                 WS_EX_NOACTIVATE,
                 w!("STATIC"),
                 None,
@@ -87,9 +147,37 @@ impl Renderer {
                 None,
                 None,
             )?);
+            let mode = settings::frame(&display.id)?;
+            let (width, height) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            let video = media::video_size(&name)?;
+            let (x, y, w, h) = if mode == 2 {
+                (0, 0, width, height)
+            } else {
+                media::video_rect_at(
+                    (width, height),
+                    video,
+                    mode == 0,
+                    settings::position(&display.id)?,
+                )
+            };
+            let surface = Window(CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                None,
+                WS_CHILD | WS_VISIBLE,
+                x,
+                y,
+                w as i32,
+                h as i32,
+                Some(viewport.0),
+                None,
+                None,
+                None,
+            )?);
             let callback: IMFPMediaPlayerCallback = Events {
                 control: control.0 as usize,
                 serial,
+                stretch: mode == 2,
             }
             .into();
             let mut player = None;
@@ -105,6 +193,7 @@ impl Renderer {
                 covered_since: None,
                 player: player.ok_or("Falha ao criar player")?,
                 surface,
+                _viewport: viewport,
                 _media: file,
                 serial,
                 paused: true,
@@ -137,9 +226,7 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
         let class = w!("BrisaWallpaperWindow");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(control_proc),
-            hbrBackground: windows::Win32::Graphics::Gdi::GetSysColorBrush(
-                windows::Win32::Graphics::Gdi::COLOR_BTNFACE,
-            ),
+            hbrBackground: ui::background(),
             hInstance: module.into(),
             lpszClassName: class,
             ..Default::default()
@@ -151,19 +238,35 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
         let control = Window(CreateWindowExW(
             Default::default(),
             class,
-            w!("Brisa Wallpaper"),
+            w!("WallbZ · by BigZ Studio"),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            520,
-            220,
+            1260,
+            710,
             None,
             Some(menu),
             Some(module.into()),
             None,
         )?);
         let panel = ui::Panel::new(control.0)?;
-        let mut tray = ui::Tray::new(control.0)?;
+        let mut auto_color = settings::automatic_color()?;
+        panel.show_auto_color(auto_color);
+        let icon = ui::BrandIcon::load(32)?;
+        let tray_icon = ui::BrandIcon::load(16)?;
+        SendMessageW(
+            control.0,
+            WM_SETICON,
+            Some(WPARAM(1)),
+            Some(LPARAM(icon.0.0 as isize)),
+        );
+        SendMessageW(
+            control.0,
+            WM_SETICON,
+            Some(WPARAM(0)),
+            Some(LPARAM(tray_icon.0.0 as isize)),
+        );
+        let mut tray = ui::Tray::new(control.0, tray_icon.0)?;
         let mut known = Vec::<Display>::new();
         let _ = ShowWindow(
             control.0,
@@ -174,6 +277,12 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
             },
         );
         let mut profiles = HashMap::<String, (Option<PathBuf>, bool)>::new();
+        let mut preview: Option<(PathBuf, IMFPMediaPlayer, usize)> = None;
+        let mut preview_generation = 0usize;
+        let mut preview_retry: Option<Instant> = None;
+        let mut sampled_primary: Option<PathBuf> = None;
+        let mut applied_primary: Option<(String, PathBuf)> = None;
+        let mut auto_retry: Option<Instant> = None;
         let mut retry = HashMap::<String, Instant>::new();
         let mut renderers = HashMap::<String, Renderer>::new();
         let mut serial = 0;
@@ -223,10 +332,155 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             .and_then(|old| current.iter().position(|d| d.id == old.id))
                             .unwrap_or(0);
                         panel.populate(&current, selected);
+                        panel.show_monitor(current.get(selected));
+                        if let Some(display) = current.get(selected) {
+                            panel.show_speed(settings::speed(&display.id)?);
+                            panel.show_frame(control.0, settings::frame(&display.id)?);
+                            panel.show_position(settings::position(&display.id)?);
+                        }
                         panel.show(current.get(selected).and_then(|d| profiles.get(&d.id)));
                         known = current;
                         dirty = false;
                         DrawMenuBar(control.0)?;
+                    }
+                    let chosen = panel
+                        .selected()
+                        .and_then(|i| known.get(i))
+                        .and_then(|d| profiles.get(&d.id))
+                        .and_then(|p| p.0.as_ref());
+                    let desired = if IsWindowVisible(control.0).as_bool() {
+                        chosen
+                    } else {
+                        None
+                    };
+                    if preview.as_ref().map(|p| &p.0) != desired
+                        && preview_retry
+                            .is_none_or(|until| Instant::now() >= until || desired.is_none())
+                    {
+                        if let Some((_, old, _)) = preview.take() {
+                            let _ = old.Shutdown();
+                        }
+                        if let Some(path) = desired {
+                            if runtime.is_none() {
+                                runtime = Some(MediaRuntime::start()?);
+                            }
+                            preview_retry = Some(Instant::now() + Duration::from_secs(30));
+                            if let Ok((_file, name)) = validated(path) {
+                                let mut bounds = RECT::default();
+                                GetClientRect(panel.preview, &mut bounds)?;
+                                let display = panel.selected().and_then(|i| known.get(i));
+                                let frame = display
+                                    .map(|d| settings::frame(&d.id))
+                                    .transpose()?
+                                    .unwrap_or(1);
+                                let dimensions = media::video_size(&name)?;
+                                let size = (
+                                    (bounds.right - bounds.left) as u32,
+                                    (bounds.bottom - bounds.top) as u32,
+                                );
+                                let position = display
+                                    .map(|d| settings::position(&d.id))
+                                    .transpose()?
+                                    .unwrap_or(4);
+                                let (x, y, width, height) = if frame == 2 {
+                                    (0, 0, size.0, size.1)
+                                } else {
+                                    media::video_rect_at(size, dimensions, frame == 0, position)
+                                };
+                                MoveWindow(
+                                    panel.preview_video,
+                                    x,
+                                    y,
+                                    width as i32,
+                                    height as i32,
+                                    true,
+                                )?;
+                                preview_generation = preview_generation.wrapping_add(1).max(1);
+                                let preview_serial = usize::MAX - preview_generation;
+                                let callback: IMFPMediaPlayerCallback = Events {
+                                    control: control.0.0 as usize,
+                                    serial: preview_serial,
+                                    stretch: frame == 2,
+                                }
+                                .into();
+                                let mut player = None;
+                                if MFPCreateMediaPlayer(
+                                    &name,
+                                    false,
+                                    MFP_CREATION_OPTIONS(0),
+                                    &callback,
+                                    Some(panel.preview_video),
+                                    Some(&mut player),
+                                )
+                                .is_ok()
+                                {
+                                    if let Some(player) = player {
+                                        let _ = player.SetMute(true);
+                                        if player.Play().is_ok() {
+                                            if let Some(display) =
+                                                panel.selected().and_then(|i| known.get(i))
+                                            {
+                                                let _ =
+                                                    player.SetRate(settings::speed(&display.id)?);
+                                            }
+                                            preview = Some((path.clone(), player, preview_serial));
+                                            preview_retry = None;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let primary_key = known.iter().find(|d| d.primary).and_then(|d| {
+                        profiles
+                            .get(&d.id)
+                            .and_then(|p| p.0.as_ref())
+                            .map(|path| (d.id.clone(), path.clone()))
+                    });
+                    if auto_color
+                        && primary_key != applied_primary
+                        && auto_retry.is_none_or(|until| Instant::now() >= until)
+                    {
+                        if let Some((_, path)) = &primary_key {
+                            let result = (|| -> Result<(), Box<dyn Error>> {
+                                if runtime.is_none() {
+                                    runtime = Some(MediaRuntime::start()?);
+                                }
+                                let (_file, name) = validated(path)?;
+                                accent::apply(media::sample_color(&name)?)
+                            })();
+                            if result.is_ok() {
+                                applied_primary = primary_key.clone();
+                                auto_retry = None;
+                            } else {
+                                panel.show_color_error();
+                                auto_retry = Some(Instant::now() + Duration::from_secs(30));
+                            }
+                        }
+                    }
+                    if IsWindowVisible(control.0).as_bool() {
+                        let primary = known
+                            .iter()
+                            .find(|d| d.primary)
+                            .and_then(|d| profiles.get(&d.id))
+                            .and_then(|p| p.0.as_ref());
+                        if primary != sampled_primary.as_ref() {
+                            let color = if let Some(path) = primary {
+                                if runtime.is_none() {
+                                    runtime = Some(MediaRuntime::start()?);
+                                }
+                                validated(path)
+                                    .ok()
+                                    .and_then(|(_, name)| media::sample_color(&name).ok())
+                            } else {
+                                None
+                            };
+                            panel.show_primary_color(color);
+                            sampled_primary = primary.cloned();
+                        }
+                        if auto_color && auto_retry.is_some() {
+                            panel.show_color_error();
+                        }
                     }
                     let windows = displays::covering_windows();
                     for d in &known {
@@ -281,6 +535,14 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             if let Err(e) = v.pause(paused) {
                                 eprintln!("{}: {e}", d.name);
                                 renderers.remove(&d.id);
+                            } else if !paused {
+                                let desired = settings::speed(&d.id)?;
+                                if v.player
+                                    .GetRate()
+                                    .is_ok_and(|rate| (rate - desired).abs() > 0.01)
+                                {
+                                    let _ = v.player.SetRate(desired);
+                                }
                             }
                         }
                     }
@@ -332,6 +594,10 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                         SUSPEND => {
                             suspended = true;
                             renderers.clear();
+                            if let Some((_, player, _)) = preview.take() {
+                                let _ = player.Shutdown();
+                            }
+                            preview_retry = None;
                             break;
                         }
                         CLOSE => {
@@ -379,10 +645,158 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                                     let _ = SetForegroundWindow(control.0);
                                     continue;
                                 }
-                                ui::EXIT => return Ok(()),
+                                ui::EXIT => {
+                                    if let Some((_, player, _)) = preview.take() {
+                                        let _ = player.Shutdown();
+                                    }
+                                    return Ok(());
+                                }
                                 ui::SELECT => {
+                                    if let Some((_, player, _)) = preview.take() {
+                                        let _ = player.Shutdown();
+                                    }
+                                    preview_retry = None;
+                                    panel.show_monitor(selected);
+                                    if let Some(display) = selected {
+                                        panel.show_speed(settings::speed(&display.id)?);
+                                        panel.show_frame(control.0, settings::frame(&display.id)?);
+                                        panel.show_position(settings::position(&display.id)?);
+                                    }
                                     panel.show(selected.and_then(|d| profiles.get(&d.id)));
                                     continue;
+                                }
+                                ui::APPLY_COLOR | ui::RESTORE_COLOR => {
+                                    let result: Result<(), Box<dyn Error>> = (|| {
+                                        if command == ui::RESTORE_COLOR {
+                                            settings::set_automatic_color(false)?;
+                                            auto_color = false;
+                                            panel.show_auto_color(false);
+                                            applied_primary = None;
+                                            auto_retry = None;
+                                            accent::restore()?;
+                                            return Ok(());
+                                        }
+                                        let display = known
+                                            .iter()
+                                            .find(|d| d.primary)
+                                            .ok_or("Monitor principal indisponível.")?;
+                                        let path = profiles
+                                            .get(&display.id)
+                                            .and_then(|p| p.0.as_ref())
+                                            .ok_or("Escolha um vídeo para o monitor principal.")?;
+                                        if runtime.is_none() {
+                                            runtime = Some(MediaRuntime::start()?);
+                                        }
+                                        let (_file, name) = validated(path)?;
+                                        accent::apply(media::sample_color(&name)?)
+                                    })(
+                                    );
+                                    if let Err(error) = result {
+                                        let _ = MessageBoxW(
+                                            Some(control.0),
+                                            &HSTRING::from(error.to_string()),
+                                            w!("Cor do Windows"),
+                                            MB_OK | MB_ICONERROR,
+                                        );
+                                    }
+                                    continue;
+                                }
+                                ui::AUTO_COLOR => {
+                                    let enabled = !auto_color;
+                                    match settings::set_automatic_color(enabled) {
+                                        Ok(()) => {
+                                            auto_color = enabled;
+                                            applied_primary = None;
+                                            auto_retry = None;
+                                        }
+                                        Err(error) => {
+                                            panel.show_auto_color(auto_color);
+                                            let _ = MessageBoxW(
+                                                Some(control.0),
+                                                &HSTRING::from(error.to_string()),
+                                                w!("Cor do Windows"),
+                                                MB_OK | MB_ICONERROR,
+                                            );
+                                        }
+                                    }
+                                    break;
+                                }
+                                ui::SPEED if (msg.wParam.0 >> 16) == 1 => {
+                                    if let Some(display) = selected {
+                                        let value = panel.selected_speed();
+                                        let player =
+                                            renderers.get(&display.id).map(|r| &r.player).or_else(
+                                                || preview.as_ref().map(|(_, player, _)| player),
+                                            );
+                                        match player {
+                                            Some(player) if player.SetRate(value).is_ok() => {
+                                                if let Some((_, preview_player, _)) = &preview {
+                                                    if let Err(error) =
+                                                        preview_player.SetRate(value)
+                                                    {
+                                                        eprintln!("Prévia: {error}");
+                                                    }
+                                                }
+                                                settings::save_speed(&display.id, value)?;
+                                            }
+                                            _ => {
+                                                panel.show_speed(settings::speed(&display.id)?);
+                                                let _ = MessageBoxW(
+                                                    Some(control.0),
+                                                    w!(
+                                                        "Esta velocidade não está disponível para o vídeo atual."
+                                                    ),
+                                                    w!("WallbZ"),
+                                                    MB_OK | MB_ICONINFORMATION,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                                ui::POSITION if (msg.wParam.0 >> 16) == 1 => {
+                                    if let Some(display) = selected {
+                                        panel.show_position(panel.selected_position());
+                                        settings::save_position(
+                                            &display.id,
+                                            panel.selected_position(),
+                                        )?;
+                                        renderers.remove(&display.id);
+                                        retry.remove(&display.id);
+                                        if let Some((_, player, _)) = preview.take() {
+                                            let _ = player.Shutdown();
+                                        }
+                                        preview_retry = None;
+                                    }
+                                    break;
+                                }
+                                ui::POSITION_GRID..=0x4028 => {
+                                    if let Some(display) = selected {
+                                        let value = (command - ui::POSITION_GRID) as u32;
+                                        settings::save_position(&display.id, value)?;
+                                        panel.show_position(value);
+                                        renderers.remove(&display.id);
+                                        retry.remove(&display.id);
+                                        if let Some((_, player, _)) = preview.take() {
+                                            let _ = player.Shutdown();
+                                        }
+                                        preview_retry = None;
+                                    }
+                                    break;
+                                }
+                                ui::FRAME..=0x4012 => {
+                                    if let Some(display) = selected {
+                                        let value = (command - ui::FRAME) as u32;
+                                        settings::save_frame(&display.id, value)?;
+                                        panel.show_frame(control.0, value);
+                                        renderers.remove(&display.id);
+                                        retry.remove(&display.id);
+                                        if let Some((_, player, _)) = preview.take() {
+                                            let _ = player.Shutdown();
+                                        }
+                                        preview_retry = None;
+                                    }
+                                    break;
                                 }
                                 ui::PAUSE => {
                                     let Some(index) = panel.selected() else {
@@ -403,6 +817,11 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                                             settings::save_wallpaper(&d.id, &name)?;
                                             profiles.get_mut(&d.id).unwrap().0 = Some(path);
                                             retry.remove(&d.id);
+                                            preview_retry = None;
+                                            if d.primary {
+                                                applied_primary = None;
+                                                auto_retry = None;
+                                            }
                                             renderers.remove(&d.id);
                                             panel.show(profiles.get(&d.id));
                                             Ok(())
@@ -426,7 +845,7 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                                     let _ = MessageBoxW(
                                         Some(control.0),
                                         &HSTRING::from(e.to_string()),
-                                        w!("Brisa"),
+                                        w!("WallbZ"),
                                         MB_OK | MB_ICONERROR,
                                     );
                                 }
@@ -450,6 +869,14 @@ pub fn play(mut runtime: Option<MediaRuntime>, startup: bool) -> Result<(), Box<
                             break;
                         }
                         REPLAY | FAILED => {
+                            if let Some((_, player, serial)) = &preview {
+                                if msg.wParam.0 == *serial {
+                                    if msg.message == REPLAY {
+                                        let _ = player.Play();
+                                    }
+                                    continue;
+                                }
+                            }
                             if let Some((id, v)) =
                                 renderers.iter().find(|(_, v)| v.serial == msg.wParam.0)
                             {
